@@ -3,6 +3,8 @@ unsetopt correct_all
 set -o vi
 export CDPATH=.:~:~/projects:~/projects/aa:~/projects/aa/modules:~/projects/aa/inf:~/projects/aa/apps
 
+export HOMEBREW_AUTO_UPDATE_SECS=0
+
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # oh-my-zsh
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -53,6 +55,14 @@ j() {
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 alias oc="opencode"
 alias cc="claude"
+
+claude() {
+  if [[ -f ~/.claude/local-settings.json ]]; then
+    command claude --settings ~/.claude/local-settings.json "$@"
+  else
+    command claude "$@"
+  fi
+}
 
 bpi() {
   local profile="${AWS_PROFILE:-test}"

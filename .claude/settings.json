@@ -3,11 +3,26 @@
     "CLAUDE_CODE_DISABLE_1M_CONTEXT": "1"
   },
   "permissions": {
+    "allow": [
+      "Bash(glab mr list *)",
+      "Bash(glab mr view *)",
+      "Bash(glab ci view *)",
+      "Bash(glab ci trace *)",
+      "Bash(glab ci get *)"
+    ],
+    "deny": [
+      "Read(**/*.pem)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/glab-cli/**)",
+      "Read(~/.npmrc)",
+      "Read(~/.ssh/**)"
+    ],
     "additionalDirectories": [
       "~/projects/aa"
     ]
   },
-  "model": "opus",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -44,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.bin/tmux-agent-state done >/dev/null 2>&1 || true"
+            "command": "$HOME/.bin/tmux-agent-state stop >/dev/null 2>&1 || true"
           }
         ]
       }
@@ -86,6 +101,6 @@
   "effortLevel": "medium",
   "promptSuggestionEnabled": false,
   "tui": "fullscreen",
-  "terminalProgressBarEnabled": false,
-  "theme": "light"
+  "theme": "light",
+  "terminalProgressBarEnabled": false
 }

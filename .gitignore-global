@@ -17,3 +17,5 @@ yalc.lock
 *.nvim
 .claude
 .worktrees/
+
+**/.claude/settings.local.json

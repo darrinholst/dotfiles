@@ -10,9 +10,10 @@ FLAG_OPTION="@agent_flag"
 
 rank() {
   case "$1" in
-    error) echo 4 ;;
-    waiting) echo 3 ;;
-    done) echo 2 ;;
+    error) echo 5 ;;
+    waiting) echo 4 ;;
+    done) echo 3 ;;
+    background) echo 2 ;;
     busy) echo 1 ;;
     *) echo 0 ;;
   esac
@@ -21,6 +22,7 @@ rank() {
 ICON_ERROR='\357\201\261'
 ICON_WAITING='\357\203\263'
 ICON_DONE='\357\200\214'
+ICON_BACKGROUND='\357\211\222'
 ICON_BUSY='\357\207\216'
 
 flag() {
@@ -28,6 +30,7 @@ flag() {
     error) printf '#[fg=#{@thm_red},bold] '"$ICON_ERROR" ;;
     waiting) printf '#[fg=#{@thm_peach},bold] '"$ICON_WAITING" ;;
     done) printf '#[fg=#{@thm_green},bold] '"$ICON_DONE" ;;
+    background) printf '#[fg=#{@thm_mauve},bold] '"$ICON_BACKGROUND" ;;
     busy) printf '#[fg=#{@thm_blue},bold] '"$ICON_BUSY" ;;
   esac
 }
@@ -111,8 +114,21 @@ if [[ "$action" == "notify" ]]; then
   esac
 fi
 
+if [[ "$action" == "stop" ]]; then
+  background_task_count=0
+  if command -v jq >/dev/null 2>&1; then
+    background_task_count=$(jq -r '.background_tasks // [] | length' 2>/dev/null)
+  fi
+
+  if ((${background_task_count:-0} > 0)); then
+    action=background
+  else
+    action=done
+  fi
+fi
+
 case "$action" in
-  waiting | error | busy)
+  waiting | error | busy | background)
     [[ "$(pane_state "$pane")" == "$action" ]] && exit 0
     set_pane_state "$pane" "$action"
     ;;
@@ -136,7 +152,7 @@ case "$action" in
     done
     ;;
   *)
-    printf 'usage: %s waiting|busy|done|error|clear|visit|notify [pane-id]\n' "${0##*/}" >&2
+    printf 'usage: %s waiting|busy|background|done|error|clear|visit|notify|stop [pane-id]\n' "${0##*/}" >&2
     exit 64
     ;;
 esac
