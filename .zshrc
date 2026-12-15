@@ -55,6 +55,8 @@ j() {
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 alias oc="opencode"
 alias cc="claude"
+alias ct="AWS_PROFILE=test claude"
+alias cp="AWS_PROFILE=prod claude"
 
 claude() {
   if [[ -f ~/.claude/local-settings.json ]]; then

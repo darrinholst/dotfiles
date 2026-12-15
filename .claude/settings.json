@@ -101,6 +101,6 @@
   "effortLevel": "medium",
   "promptSuggestionEnabled": false,
   "tui": "fullscreen",
-  "theme": "light",
+  "theme": "auto",
   "terminalProgressBarEnabled": false
 }

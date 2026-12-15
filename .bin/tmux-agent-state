@@ -68,6 +68,17 @@ clear_pane_state() {
   tmux set-option -up -t "$1" "$PANE_OPTION" 2>/dev/null
 }
 
+post_done_notification() {
+  command -v osascript >/dev/null 2>&1 || return 0
+  local location
+  location=$(tmux display-message -p -t "$1" '#{session_name}:#{window_name}' 2>/dev/null)
+  osascript \
+    -e 'on run argv' \
+    -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
+    -e 'end run' \
+    "Agent done" "$location" >/dev/null 2>&1 &
+}
+
 sync_window() {
   local window=$1 winner="" winner_rank=0 state current
 
@@ -112,6 +123,8 @@ if [[ "$action" == "notify" ]]; then
     *"waiting for your input"* | *"waiting for input"*) action=done ;;
     *) action=waiting ;;
   esac
+
+  [[ "$action" == "done" && "$(pane_state "$pane")" == "background" ]] && exit 0
 fi
 
 if [[ "$action" == "stop" ]]; then
@@ -135,8 +148,9 @@ case "$action" in
   done)
     if pane_is_watched "$pane"; then
       clear_pane_state "$pane"
-    else
+    elif [[ "$(pane_state "$pane")" != "done" ]]; then
       set_pane_state "$pane" done
+      post_done_notification "$pane"
     fi
     ;;
   clear)
