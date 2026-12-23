@@ -23,6 +23,7 @@
       "~/projects/aa"
     ]
   },
+  "model": "opus",
   "hooks": {
     "UserPromptSubmit": [
       {
@@ -102,5 +103,10 @@
   "promptSuggestionEnabled": false,
   "tui": "fullscreen",
   "theme": "auto",
-  "terminalProgressBarEnabled": false
+  "terminalProgressBarEnabled": false,
+  "voiceEnabled": true,
+  "voice": {
+    "enabled": true,
+    "mode": "hold"
+  }
 }

@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+REFRESH_SECONDS=1
+FIELD_SEPARATOR=$'\x1f'
+ROW_FORMAT="#{window_active}${FIELD_SEPARATOR}#{window_index}${FIELD_SEPARATOR}#{window_name}${FIELD_SEPARATOR}#{E:@agent_flag}"
+RESET=$'\e[0m'
+BOLD=$'\e[1m'
+ACTIVE_MARKER='▌'
+STYLE_TO_ANSI="$HOME/.bin/tmux-style-to-ansi"
+
+hex_to_foreground() {
+  local hex=${1#\#}
+  [[ ${#hex} -eq 6 ]] || return 0
+  printf '\e[38;2;%d;%d;%dm' "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}"
+}
+
+theme_color() {
+  hex_to_foreground "$(tmux show-options -gv "@thm_$1" 2>/dev/null)"
+}
+
+followed_session() {
+  tmux list-clients -F '#{client_activity} #{client_session}' 2>/dev/null |
+    sort -rn |
+    awk 'NR == 1 { print $2 }'
+}
+
+truncate_to() {
+  local text=$1 width=$2
+  if ((${#text} > width)); then
+    printf '%s…' "${text:0:width-1}"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+render_flag() {
+  [[ -n "$1" ]] || return 0
+  printf "%s#[default]\n" "$1" | "$STYLE_TO_ANSI" | tr -d "\n"
+}
+
+render_window() {
+  local active=$1 index=$2 name=$3 flag=$4 width=$5
+  local label_width=$((width - ${#index} - 4)) marker=' ' color=$INACTIVE_COLOR
+
+  [[ -n "$flag" ]] && label_width=$((label_width - 2))
+  if [[ "$active" == "1" ]]; then
+    marker=$ACTIVE_MARKER
+    color="${ACTIVE_COLOR}${BOLD}"
+  fi
+
+  printf '%s%s%s %s%s %s%s%s\n' \
+    "$ACTIVE_COLOR" "$marker" "$RESET" \
+    "$color" "$index" "$(truncate_to "$name" "$label_width")" "$RESET" \
+    "$(render_flag "$flag")"
+}
+
+render() {
+  local session width active index name flag
+  session=$(followed_session)
+  width=$(tput cols)
+
+  if [[ -z "$session" ]]; then
+    printf '%sno tmux client attached%s\n' "$INACTIVE_COLOR" "$RESET"
+    return
+  fi
+
+  printf '%s%s%s%s\n\n' "$HEADER_COLOR" "$BOLD" "$(truncate_to "$session" "$width")" "$RESET"
+
+  while IFS="$FIELD_SEPARATOR" read -r active index name flag; do
+    render_window "$active" "$index" "$name" "$flag" "$width"
+  done < <(tmux list-windows -t "$session" -F "$ROW_FORMAT" 2>/dev/null)
+}
+
+load_colors() {
+  ACTIVE_COLOR=$(theme_color green)
+  INACTIVE_COLOR=$(theme_color overlay_1)
+  HEADER_COLOR=$(theme_color mauve)
+}
+
+restore_terminal() {
+  tput cnorm
+  tput rmcup
+}
+
+previous_frame=''
+force_redraw() {
+  previous_frame=''
+}
+
+trap restore_terminal EXIT
+trap force_redraw WINCH
+trap 'exit 0' INT TERM
+
+tput smcup
+tput civis
+
+while true; do
+  load_colors
+  frame=$(render)
+  if [[ "$frame" != "$previous_frame" ]]; then
+    tput clear
+    printf '%s' "$frame"
+    previous_frame=$frame
+  fi
+  sleep "$REFRESH_SECONDS" &
+  wait $!
+done

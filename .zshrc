@@ -1,4 +1,10 @@
 source ~/.zprofile
+
+TMUX_SIDEBAR_REQUEST=~/.cache/tmux-sidebar-request
+if [[ -z $TMUX && -n $(find "$TMUX_SIDEBAR_REQUEST" -mtime -5s 2>/dev/null) ]]; then
+  rm -f "$TMUX_SIDEBAR_REQUEST"
+  exec ~/.bin/tmux-window-picker --sidebar
+fi
 unsetopt correct_all
 set -o vi
 export CDPATH=.:~:~/projects:~/projects/aa:~/projects/aa/modules:~/projects/aa/inf:~/projects/aa/apps
@@ -55,8 +61,6 @@ j() {
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 alias oc="opencode"
 alias cc="claude"
-alias ct="AWS_PROFILE=test claude"
-alias cp="AWS_PROFILE=prod claude"
 
 claude() {
   if [[ -f ~/.claude/local-settings.json ]]; then
@@ -87,7 +91,7 @@ bindkey -v
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # js
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-export PATH=~/.bin:./node_modules/.bin:$PATH
+export PATH=~/.bin:./node_modules/.bin:/opt/homebrew/opt/libpq/bin:$PATH
 alias run='npm run'
 
 which-node() {

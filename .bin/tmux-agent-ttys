@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+AGENT_PROCESSES='opencode|claude'
+
+ps -A -o tty=,command= |
+  awk -v agents="(^|/)($AGENT_PROCESSES)\$" '$1 != "??" && $2 ~ agents { print "/dev/" $1 }' |
+  sort -u

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+FIELD_SEPARATOR=$'\t'
+ICON_IDLE='✻'
+ACTIVE_MARKER="#{?#{&&:#{&&:#{window_active},#{pane_active}},#{session_attached}},#[fg=#{@thm_green}]▌#[default], }"
+WINDOW_LABEL="#{window_index}  #{window_name}"
+PANE_LABEL="#{?#{m/r:^[0-9]+[.][0-9]+[.][0-9]+\$,#{pane_current_command}},claude,#{pane_current_command}}"
+PANE_SUFFIX="#{?#{||:#{e|>:#{window_panes},1},#{!=:#{pane_current_command},zsh}},  #[fg=#{@thm_overlay_1}]${PANE_LABEL}#[default],}"
+IDLE_FLAG="#[fg=#{@thm_peach}] ${ICON_IDLE}"
+ROW_FORMAT=$(
+  IFS=$FIELD_SEPARATOR
+  fields=("#{pane_id}" "#{pane_tty}" "#{E:@agent_pane_flag}" "$IDLE_FLAG" "$ACTIVE_MARKER" "${WINDOW_LABEL}${PANE_SUFFIX}")
+  printf '%s' "${fields[*]}"
+)
+STYLE_TO_ANSI="$HOME/.bin/tmux-style-to-ansi"
+AGENT_TTYS="$HOME/.bin/tmux-agent-ttys"
+REFRESH_SECONDS=1
+RETURN_TO_TMUX_URL="hammerspoon://return-to-tmux"
+
+list_panes() {
+  tmux list-panes -a -F "$ROW_FORMAT" |
+    awk -F "$FIELD_SEPARATOR" -v OFS="$FIELD_SEPARATOR" -v agent_ttys="$("$AGENT_TTYS" | tr '\n' ' ')" '
+      BEGIN { split(agent_ttys, ttys, " "); for (i in ttys) running_tty[ttys[i]] = 1 }
+      {
+        flag = $3 != "" ? $3 : (($2 in running_tty) ? $4 : "")
+        print $1, $5 (flag != "" ? flag "#[default]" : "  ") " " $6
+      }
+    ' |
+    "$STYLE_TO_ANSI"
+}
+
+focus_target() {
+  tmux switch-client -t "$1"
+  tmux select-window -t "$1"
+  tmux select-pane -t "$1"
+}
+
+reload_every_second() {
+  while sleep "$REFRESH_SECONDS"; do
+    curl --silent --fail --unix-socket "$fzf_socket" --data "reload-sync($0 --list)+refresh-preview" http://localhost >/dev/null 2>&1
+  done
+}
+
+pick() {
+  list_panes |
+    fzf --listen-unsafe="$fzf_socket" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
+      --preview 'tmux capture-pane -ep -t {1}' --preview-window 'right,60%,follow' |
+    cut -f1
+}
+
+show_sidebar() {
+  list_panes |
+    fzf --listen-unsafe="$fzf_socket" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
+      --no-input --info hidden --no-scrollbar --ellipsis '…' \
+      --bind "enter:execute-silent($0 --focus {1}; open -g $RETURN_TO_TMUX_URL)" \
+      --bind "double-click:execute-silent($0 --focus {1})" \
+      --bind 'j:down,k:up,q:abort,esc:ignore'
+}
+
+case ${1:-} in
+  --list)
+    list_panes
+    exit 0
+    ;;
+  --focus)
+    focus_target "$2"
+    exit 0
+    ;;
+esac
+
+fzf_socket=$(mktemp -u "${TMPDIR:-/tmp}/tmux-window-picker.XXXXXX").sock
+reload_every_second &
+trap "kill $! 2>/dev/null; rm -f \"$fzf_socket\"" EXIT
+
+if [[ ${1:-} == --sidebar ]]; then
+  show_sidebar
+  exit 0
+fi
+
+selected=$(pick)
+[[ -n $selected ]] || exit 0
+focus_target "$selected"

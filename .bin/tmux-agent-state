@@ -5,6 +5,7 @@ set -uo pipefail
 command -v tmux >/dev/null 2>&1 || exit 0
 
 PANE_OPTION="@agent_pane_state"
+PANE_FLAG_OPTION="@agent_pane_flag"
 WINDOW_OPTION="@agent_state"
 FLAG_OPTION="@agent_flag"
 
@@ -13,29 +14,33 @@ rank() {
     error) echo 5 ;;
     waiting) echo 4 ;;
     done) echo 3 ;;
-    background) echo 2 ;;
-    busy) echo 1 ;;
+    busy) echo 2 ;;
     *) echo 0 ;;
   esac
 }
 
-ICON_ERROR='\357\201\261'
-ICON_WAITING='\357\203\263'
-ICON_DONE='\357\200\214'
-ICON_BACKGROUND='\357\211\222'
-ICON_BUSY='\357\207\216'
+ICON_ERROR='!'
+ICON_WAITING='×'
+ICON_DONE='✓'
+SPINNER_FRAMES=(✢ ✳ ✶ ✻ ✽ ✻ ✶ ✳)
+
+spinner_icon() {
+  local count=${#SPINNER_FRAMES[@]} index
+  local step="#{e|%:#{T:@agent_clock},$count}" icon=${SPINNER_FRAMES[count - 1]}
+  for ((index = count - 2; index >= 0; index--)); do
+    icon="#{?#{==:$step,$index},${SPINNER_FRAMES[index]},$icon}"
+  done
+  printf '%s' "$icon"
+}
 
 flag() {
   case "$1" in
     error) printf '#[fg=#{@thm_red},bold] '"$ICON_ERROR" ;;
-    waiting) printf '#[fg=#{@thm_peach},bold] '"$ICON_WAITING" ;;
-    done) printf '#[fg=#{@thm_green},bold] '"$ICON_DONE" ;;
-    background) printf '#[fg=#{@thm_mauve},bold] '"$ICON_BACKGROUND" ;;
-    busy) printf '#[fg=#{@thm_blue},bold] '"$ICON_BUSY" ;;
+    waiting) printf '#[fg=#{@thm_red},bold] '"$ICON_WAITING" ;;
+    done) printf '#[fg=#{@thm_teal},bold] '"$ICON_DONE" ;;
+    busy) printf '#[fg=#{@thm_yellow},bold] %s' "$(spinner_icon)" ;;
   esac
 }
-
-AGENT_PROCESSES='opencode|claude'
 
 pane_window() {
   tmux display-message -p -t "$1" '#{window_id}' 2>/dev/null
@@ -45,8 +50,7 @@ pane_has_agent() {
   local tty
   tty=$(tmux display-message -p -t "$1" '#{pane_tty}' 2>/dev/null)
   [[ -n "$tty" ]] || return 1
-  ps -t "${tty#/dev/}" -o command= 2>/dev/null |
-    grep -Eq "(^|/)($AGENT_PROCESSES)( |$)"
+  "$HOME/.bin/tmux-agent-ttys" | grep -qxF "$tty"
 }
 
 pane_state() {
@@ -62,16 +66,34 @@ pane_is_watched() {
 
 set_pane_state() {
   tmux set-option -p -t "$1" "$PANE_OPTION" "$2" 2>/dev/null
+  tmux set-option -p -t "$1" "$PANE_FLAG_OPTION" "$(flag "$2")" 2>/dev/null
 }
 
 clear_pane_state() {
   tmux set-option -up -t "$1" "$PANE_OPTION" 2>/dev/null
+  tmux set-option -up -t "$1" "$PANE_FLAG_OPTION" 2>/dev/null
 }
 
+GHOSTTY_BUNDLE_ID='com.mitchellh.ghostty'
+GHOSTTY_ICON='/Applications/Ghostty.app/Contents/Resources/Ghostty.icns'
+
 post_done_notification() {
-  command -v osascript >/dev/null 2>&1 || return 0
-  local location
+  local location focus_pane
   location=$(tmux display-message -p -t "$1" '#{session_name}:#{window_name}' 2>/dev/null)
+  printf -v focus_pane '%q switch-client -t %q' "$(command -v tmux)" "$1"
+
+  if command -v terminal-notifier >/dev/null 2>&1; then
+    terminal-notifier \
+      -title "Agent done" \
+      -message "$location" \
+      -group "agent-$1" \
+      -contentImage "$GHOSTTY_ICON" \
+      -activate "$GHOSTTY_BUNDLE_ID" \
+      -execute "$focus_pane" >/dev/null 2>&1 &
+    return 0
+  fi
+
+  command -v osascript >/dev/null 2>&1 || return 0
   osascript \
     -e 'on run argv' \
     -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
@@ -112,7 +134,7 @@ window=$(pane_window "$pane")
 # Claude Code fires Notification both for "needs your permission" (a real
 # decision) and for an idle "waiting for your input" nudge ~60s after a turn
 # finishes. The latter is not a decision, so map it to done instead of waiting,
-# otherwise the bell sticks on a window whose agent is already finished.
+# otherwise the waiting flag sticks on a window whose agent is already finished.
 if [[ "$action" == "notify" ]]; then
   message=""
   if command -v jq >/dev/null 2>&1; then
@@ -124,7 +146,7 @@ if [[ "$action" == "notify" ]]; then
     *) action=waiting ;;
   esac
 
-  [[ "$action" == "done" && "$(pane_state "$pane")" == "background" ]] && exit 0
+  [[ "$action" == "done" && "$(pane_state "$pane")" == "busy" ]] && exit 0
 fi
 
 if [[ "$action" == "stop" ]]; then
@@ -134,14 +156,14 @@ if [[ "$action" == "stop" ]]; then
   fi
 
   if ((${background_task_count:-0} > 0)); then
-    action=background
+    action=busy
   else
     action=done
   fi
 fi
 
 case "$action" in
-  waiting | error | busy | background)
+  waiting | error | busy)
     [[ "$(pane_state "$pane")" == "$action" ]] && exit 0
     set_pane_state "$pane" "$action"
     ;;
@@ -166,7 +188,7 @@ case "$action" in
     done
     ;;
   *)
-    printf 'usage: %s waiting|busy|background|done|error|clear|visit|notify|stop [pane-id]\n' "${0##*/}" >&2
+    printf 'usage: %s waiting|busy|done|error|clear|visit|notify|stop [pane-id]\n' "${0##*/}" >&2
     exit 64
     ;;
 esac
