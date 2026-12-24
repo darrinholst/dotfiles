@@ -3,9 +3,21 @@ set -uo pipefail
 
 FIELD_SEPARATOR=$'\t'
 ICON_IDLE='✻'
-ACTIVE_MARKER="#{?#{&&:#{&&:#{window_active},#{pane_active}},#{session_attached}},#[fg=#{@thm_green}]▌#[default], }"
+IS_ACTIVE_PANE="#{&&:#{&&:#{window_active},#{pane_active}},#{session_attached}}"
+ACTIVE_MARKER="#{?${IS_ACTIVE_PANE},#[fg=#{@thm_green}]▌#[default], }"
 WINDOW_LABEL="#{window_index}  #{window_name}"
-PANE_LABEL="#{?#{m/r:^[0-9]+[.][0-9]+[.][0-9]+\$,#{pane_current_command}},claude,#{pane_current_command}}"
+SHELL_ICON=$'\xef\x92\x89'
+COMMAND_ICONS=("nvim:"$'\xee\x98\xab' "zsh:$SHELL_ICON" "bash:$SHELL_ICON" "git:"$'\xee\x9c\x82' "node:"$'\xee\x9c\x98')
+
+command_icon_format() {
+  local format='#{pane_current_command}' entry
+  for entry in "${COMMAND_ICONS[@]}"; do
+    format="#{?#{==:#{pane_current_command},${entry%%:*}},${entry#*:},$format}"
+  done
+  printf '%s' "$format"
+}
+
+PANE_LABEL="#{?#{m/r:^[0-9]+[.][0-9]+[.][0-9]+\$,#{pane_current_command}},#{@catppuccin_ai_icon},$(command_icon_format)}"
 PANE_SUFFIX="#{?#{||:#{e|>:#{window_panes},1},#{!=:#{pane_current_command},zsh}},  #[fg=#{@thm_overlay_1}]${PANE_LABEL}#[default],}"
 IDLE_FLAG="#[fg=#{@thm_peach}] ${ICON_IDLE}"
 ROW_FORMAT=$(
@@ -16,7 +28,14 @@ ROW_FORMAT=$(
 STYLE_TO_ANSI="$HOME/.bin/tmux-style-to-ansi"
 AGENT_TTYS="$HOME/.bin/tmux-agent-ttys"
 REFRESH_SECONDS=1
+FOOTER_REFRESH_SECONDS=5
 RETURN_TO_TMUX_URL="hammerspoon://return-to-tmux"
+CPU_PERCENTAGE="$HOME/.tmux/plugins/tmux-cpu/scripts/cpu_percentage.sh"
+BATTERY_PERCENTAGE="$HOME/.tmux/plugins/tmux-battery/scripts/battery_percentage.sh"
+BATTERY_ICON="$HOME/.tmux/plugins/tmux-battery/scripts/battery_icon.sh"
+CLOCK_FORMAT='%I:%M'
+STATUS_ICON_CHIP_WIDTH=4
+SIDEBAR_GUTTER_WIDTH=2
 
 list_panes() {
   tmux list-panes -a -F "$ROW_FORMAT" |
@@ -36,23 +55,122 @@ focus_target() {
   tmux select-pane -t "$1"
 }
 
+active_position() {
+  tmux list-panes -a -F "$IS_ACTIVE_PANE" | grep -n -m1 '^1$' | cut -d: -f1
+}
+
+send_to_fzf() {
+  curl --silent --fail --unix-socket "$fzf_socket" --data "$1" http://localhost >/dev/null 2>&1
+}
+
+queue_cursor_move() {
+  printf 'pos(%s)' "$1" >"$pending_cursor_file"
+}
+
 reload_every_second() {
+  local previous_position=$1 position
   while sleep "$REFRESH_SECONDS"; do
-    curl --silent --fail --unix-socket "$fzf_socket" --data "reload-sync($0 --list)+refresh-preview" http://localhost >/dev/null 2>&1
+    position=$(active_position)
+    if [[ $position != "$previous_position" ]]; then
+      previous_position=$position
+      queue_cursor_move "$position"
+    fi
+    send_to_fzf "reload-sync($0 --list)+refresh-preview"
   done
 }
 
 pick() {
   list_panes |
-    fzf --listen-unsafe="$fzf_socket" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
+    fzf --listen-unsafe="$fzf_socket" --bind "$APPLY_QUEUED_CURSOR_MOVE" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
       --preview 'tmux capture-pane -ep -t {1}' --preview-window 'right,60%,follow' |
     cut -f1
 }
 
+theme_color() {
+  tmux show-options -gv "@thm_$1" 2>/dev/null
+}
+
+blend_colors() {
+  local first=${1#\#} second=${2#\#} offset
+  printf '#'
+  for offset in 0 2 4; do
+    printf '%02x' $(((0x${first:offset:2} + 0x${second:offset:2}) / 2))
+  done
+}
+
+hex_to_rgb() {
+  local hex=${1#\#}
+  printf '%d;%d;%d' "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}"
+}
+
+render_status_item() {
+  local module=$1 text=$2 icon=$3
+  local accent crust foreground left_cap right_cap
+  left_cap=$(tmux show-options -gv @catppuccin_status_left_separator)
+  right_cap=$(tmux show-options -gv @catppuccin_status_right_separator)
+  accent=$(hex_to_rgb "$(tmux show-options -gv "@catppuccin_${module}_color")")
+  crust=$(hex_to_rgb "$(theme_color crust)")
+  foreground=$(hex_to_rgb "$(theme_color fg)")
+  printf '\e[38;2;%sm%s\e[48;2;%s;38;2;%sm%s\e[0m\e[38;2;%sm%s\e[38;2;%sm %s\e[0m\n' \
+    "$accent" "$left_cap" "$accent" "$crust" "$icon" "$accent" "$right_cap" "$foreground" "$text"
+}
+
+trim() {
+  local text=$1
+  text=${text#"${text%%[![:space:]]*}"}
+  printf '%s' "${text%"${text##*[![:space:]]}"}"
+}
+
+truncate_to_width() {
+  local text=$1 width=$2
+  if ((${#text} > width)); then
+    printf '%s…' "${text:0:width-1}"
+  else
+    printf '%s' "$text"
+  fi
+}
+
+list_status_item() {
+  local text
+  text=$(trim "$2")
+  [[ -n $text ]] || return 0
+  printf '%s\t%s\t%s\n' "$1" "$text" "$(trim "${3:-$(tmux show-options -gv "@catppuccin_${1}_icon")}")"
+}
+
+list_status_items() {
+  list_status_item spotify "$("$HOME/.bin/tmux-spotify-info")"
+  list_status_item vpn "$("$HOME/.bin/tmux-vpn-status")"
+  list_status_item sso "$("$HOME/.bin/tmux-sso-status")"
+  list_status_item ai "$("$HOME/.bin/tmux-ai-cost")"
+  list_status_item cpu "$("$CPU_PERCENTAGE")"
+  list_status_item battery "$("$BATTERY_PERCENTAGE")" "$("$BATTERY_ICON")"
+  list_status_item date_time "$(date "+$CLOCK_FORMAT")"
+}
+
+render_section_heading() {
+  printf '\e[1;38;2;%sm%s\e[0m\n' "$(hex_to_rgb "$(theme_color overlay_0)")" "$1"
+}
+
+render_footer() {
+  local module text icon
+  local widest_text=$((FZF_COLUMNS - SIDEBAR_GUTTER_WIDTH - STATUS_ICON_CHIP_WIDTH))
+  while IFS=$'\t' read -r module text icon; do
+    render_status_item "$module" "$(truncate_to_width "$text" "$widest_text")" "$icon"
+  done < <(list_status_items)
+}
+
+sidebar_colors() {
+  local background
+  background=$(blend_colors "$(theme_color bg)" "$(theme_color surface_0)")
+  printf 'bg:%s,gutter:%s,bg+:%s' "$background" "$background" "$(theme_color surface_2)"
+}
+
 show_sidebar() {
   list_panes |
-    fzf --listen-unsafe="$fzf_socket" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
-      --no-input --info hidden --no-scrollbar --ellipsis '…' \
+    fzf --listen-unsafe="$fzf_socket" --bind "$APPLY_QUEUED_CURSOR_MOVE" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
+      --no-input --info hidden --no-scrollbar --highlight-line --ellipsis '…' --pointer ' ' --color "$(sidebar_colors)" \
+      --header "$(render_section_heading WINDOWS)" --header-border none \
+      --footer-border none --bind "start,every($FOOTER_REFRESH_SECONDS):bg-transform-footer:$0 --footer" \
       --bind "enter:execute-silent($0 --focus {1}; open -g $RETURN_TO_TMUX_URL)" \
       --bind "double-click:execute-silent($0 --focus {1})" \
       --bind 'j:down,k:up,q:abort,esc:ignore'
@@ -63,17 +181,36 @@ case ${1:-} in
     list_panes
     exit 0
     ;;
+  --footer)
+    render_footer
+    exit 0
+    ;;
   --focus)
     focus_target "$2"
     exit 0
     ;;
 esac
 
+clean_up() {
+  kill $(jobs -p) 2>/dev/null
+  rm -f "$fzf_socket" "$pending_cursor_file"
+  if [[ -n ${status_bar_setting:-} ]]; then
+    tmux set-option -g status "$status_bar_setting"
+  fi
+}
+
 fzf_socket=$(mktemp -u "${TMPDIR:-/tmp}/tmux-window-picker.XXXXXX").sock
-reload_every_second &
-trap "kill $! 2>/dev/null; rm -f \"$fzf_socket\"" EXIT
+pending_cursor_file=$(mktemp "${TMPDIR:-/tmp}/tmux-window-picker-cursor.XXXXXX")
+APPLY_QUEUED_CURSOR_MOVE="load:transform:cat \"$pending_cursor_file\"; : >\"$pending_cursor_file\""
+initial_position=$(active_position)
+queue_cursor_move "$initial_position"
+reload_every_second "$initial_position" &
+trap clean_up EXIT
+trap exit HUP
 
 if [[ ${1:-} == --sidebar ]]; then
+  status_bar_setting=$(tmux show-options -gv status)
+  tmux set-option -g status off
   show_sidebar
   exit 0
 fi

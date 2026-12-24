@@ -18,5 +18,5 @@ keybind = cmd+alt+ctrl+shift+5=resize_split:left,64
 keybind = cmd+alt+ctrl+shift+6=resize_split:left,32
 keybind = cmd+alt+ctrl+shift+7=resize_split:left,16
 keybind = cmd+alt+ctrl+shift+8=resize_split:left,8
-keybind = cmd+alt+ctrl+shift+b=resize_split:right,180
+keybind = cmd+alt+ctrl+shift+b=resize_split:right,220
 keybind = cmd+alt+ctrl+shift+m=goto_split:right
