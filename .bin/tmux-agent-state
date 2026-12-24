@@ -77,15 +77,41 @@ clear_pane_state() {
 GHOSTTY_BUNDLE_ID='com.mitchellh.ghostty'
 GHOSTTY_ICON='/Applications/Ghostty.app/Contents/Resources/Ghostty.icns'
 
+NOTIFICATION_FALLBACK_MESSAGE='Finished'
+NOTIFICATION_MESSAGE_LENGTH=200
+TRANSCRIPT_TAIL_LINES=200
+
+hook_field() {
+  command -v jq >/dev/null 2>&1 || return 0
+  jq -r "$1 // empty" <<<"$HOOK_INPUT" 2>/dev/null
+}
+
+last_assistant_text() {
+  local text transcript
+  text=$(hook_field '.last_assistant_message')
+  if [[ -z "$text" ]]; then
+    transcript=$(hook_field '.transcript_path')
+    [[ -f "$transcript" ]] || return 0
+    text=$(tail -n "$TRANSCRIPT_TAIL_LINES" "$transcript" | jq -Rr '
+      fromjson? | select(.type == "assistant")
+      | [.message.content[]? | select(.type == "text") | .text] | join(" ")
+      | select(length > 0) | gsub("\n"; " ")' 2>/dev/null | tail -n 1)
+  fi
+  printf '%s' "$text" | tr '\n' ' ' | sed -E 's/[`*#]//g; s/^[[:space:]-]+//; s/[[:space:]]+/ /g' |
+    cut -c "1-$NOTIFICATION_MESSAGE_LENGTH"
+}
+
 post_done_notification() {
-  local location focus_pane
-  location=$(tmux display-message -p -t "$1" '#{session_name}:#{window_name}' 2>/dev/null)
+  local title message focus_pane
+  title=$(tmux display-message -p -t "$1" '#{window_name}' 2>/dev/null)
+  message=$(last_assistant_text)
+  message=${message:-$NOTIFICATION_FALLBACK_MESSAGE}
   printf -v focus_pane '%q switch-client -t %q' "$(command -v tmux)" "$1"
 
   if command -v terminal-notifier >/dev/null 2>&1; then
     terminal-notifier \
-      -title "Agent done" \
-      -message "$location" \
+      -title "$title" \
+      -message "$message" \
       -group "agent-$1" \
       -contentImage "$GHOSTTY_ICON" \
       -activate "$GHOSTTY_BUNDLE_ID" \
@@ -98,7 +124,7 @@ post_done_notification() {
     -e 'on run argv' \
     -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
     -e 'end run' \
-    "Agent done" "$location" >/dev/null 2>&1 &
+    "$title" "$message" >/dev/null 2>&1 &
 }
 
 sync_window() {
@@ -128,6 +154,9 @@ pane=${2:-${TMUX_PANE:-}}
 
 [[ -n "$action" && -n "$pane" ]] || exit 0
 
+HOOK_INPUT=""
+[[ -t 0 ]] || HOOK_INPUT=$(cat)
+
 window=$(pane_window "$pane")
 [[ -n "$window" ]] || exit 0
 
@@ -136,10 +165,7 @@ window=$(pane_window "$pane")
 # finishes. The latter is not a decision, so map it to done instead of waiting,
 # otherwise the waiting flag sticks on a window whose agent is already finished.
 if [[ "$action" == "notify" ]]; then
-  message=""
-  if command -v jq >/dev/null 2>&1; then
-    message=$(jq -r '.message // empty' 2>/dev/null)
-  fi
+  message=$(hook_field '.message')
 
   case "$message" in
     *"waiting for your input"* | *"waiting for input"*) action=done ;;
@@ -150,10 +176,7 @@ if [[ "$action" == "notify" ]]; then
 fi
 
 if [[ "$action" == "stop" ]]; then
-  background_task_count=0
-  if command -v jq >/dev/null 2>&1; then
-    background_task_count=$(jq -r '.background_tasks // [] | length' 2>/dev/null)
-  fi
+  background_task_count=$(hook_field '.background_tasks | length')
 
   if ((${background_task_count:-0} > 0)); then
     action=busy

@@ -5,7 +5,7 @@ FIELD_SEPARATOR=$'\t'
 ICON_IDLE='✻'
 IS_ACTIVE_PANE="#{&&:#{&&:#{window_active},#{pane_active}},#{session_attached}}"
 ACTIVE_MARKER="#{?${IS_ACTIVE_PANE},#[fg=#{@thm_green}]▌#[default], }"
-WINDOW_LABEL="#{window_index}  #{window_name}"
+WINDOW_LABEL="#{window_index}  #{?automatic-rename,./,}#{window_name}"
 SHELL_ICON=$'\xef\x92\x89'
 COMMAND_ICONS=("nvim:"$'\xee\x98\xab' "zsh:$SHELL_ICON" "bash:$SHELL_ICON" "git:"$'\xee\x9c\x82' "node:"$'\xee\x9c\x98')
 
