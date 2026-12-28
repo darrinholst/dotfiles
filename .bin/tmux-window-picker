@@ -22,7 +22,7 @@ PANE_SUFFIX="#{?#{||:#{e|>:#{window_panes},1},#{!=:#{pane_current_command},zsh}}
 IDLE_FLAG="#[fg=#{@thm_peach}] ${ICON_IDLE}"
 ROW_FORMAT=$(
   IFS=$FIELD_SEPARATOR
-  fields=("#{pane_id}" "#{pane_tty}" "#{E:@agent_pane_flag}" "$IDLE_FLAG" "$ACTIVE_MARKER" "${WINDOW_LABEL}${PANE_SUFFIX}")
+  fields=("#{pane_id}" "#{pane_tty}" "#{E:@agent_pane_flag}" "$IDLE_FLAG" "$ACTIVE_MARKER" "#{window_id}" "$WINDOW_LABEL" "$PANE_SUFFIX")
   printf '%s' "${fields[*]}"
 )
 STYLE_TO_ANSI="$HOME/.bin/tmux-style-to-ansi"
@@ -34,7 +34,7 @@ CPU_PERCENTAGE="$HOME/.tmux/plugins/tmux-cpu/scripts/cpu_percentage.sh"
 BATTERY_PERCENTAGE="$HOME/.tmux/plugins/tmux-battery/scripts/battery_percentage.sh"
 BATTERY_ICON="$HOME/.tmux/plugins/tmux-battery/scripts/battery_icon.sh"
 CLOCK_FORMAT='%I:%M'
-STATUS_ICON_CHIP_WIDTH=4
+STATUS_ICON_WIDTH=4
 SIDEBAR_GUTTER_WIDTH=2
 
 list_panes() {
@@ -43,7 +43,9 @@ list_panes() {
       BEGIN { split(agent_ttys, ttys, " "); for (i in ttys) running_tty[ttys[i]] = 1 }
       {
         flag = $3 != "" ? $3 : (($2 in running_tty) ? $4 : "")
-        print $1, $5 (flag != "" ? flag "#[default]" : "  ") " " $6
+        window_label = $6 == previous_window ? sprintf("%*s", length($7), "") : $7
+        previous_window = $6
+        print $1, $5 (flag != "" ? flag "#[default]" : "  ") " " window_label $8
       }
     ' |
     "$STYLE_TO_ANSI"
@@ -104,15 +106,10 @@ hex_to_rgb() {
 }
 
 render_status_item() {
-  local module=$1 text=$2 icon=$3
-  local accent crust foreground left_cap right_cap
-  left_cap=$(tmux show-options -gv @catppuccin_status_left_separator)
-  right_cap=$(tmux show-options -gv @catppuccin_status_right_separator)
+  local module=$1 text=$2 icon=$3 accent foreground
   accent=$(hex_to_rgb "$(tmux show-options -gv "@catppuccin_${module}_color")")
-  crust=$(hex_to_rgb "$(theme_color crust)")
   foreground=$(hex_to_rgb "$(theme_color fg)")
-  printf '\e[38;2;%sm%s\e[48;2;%s;38;2;%sm%s\e[0m\e[38;2;%sm%s\e[38;2;%sm %s\e[0m\n' \
-    "$accent" "$left_cap" "$accent" "$crust" "$icon" "$accent" "$right_cap" "$foreground" "$text"
+  printf '\e[38;2;%sm%s\e[38;2;%sm %s\e[0m\n' "$accent" "$icon" "$foreground" "$text"
 }
 
 trim() {
@@ -153,7 +150,8 @@ render_section_heading() {
 
 render_footer() {
   local module text icon
-  local widest_text=$((FZF_COLUMNS - SIDEBAR_GUTTER_WIDTH - STATUS_ICON_CHIP_WIDTH))
+  local widest_text=$((FZF_COLUMNS - SIDEBAR_GUTTER_WIDTH - STATUS_ICON_WIDTH))
+  render_section_heading STATUS
   while IFS=$'\t' read -r module text icon; do
     render_status_item "$module" "$(truncate_to_width "$text" "$widest_text")" "$icon"
   done < <(list_status_items)
