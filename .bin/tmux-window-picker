@@ -2,27 +2,29 @@
 set -uo pipefail
 
 FIELD_SEPARATOR=$'\t'
-ICON_IDLE='✻'
 IS_ACTIVE_PANE="#{&&:#{&&:#{window_active},#{pane_active}},#{session_attached}}"
-ACTIVE_MARKER="#{?${IS_ACTIVE_PANE},#[fg=#{@thm_green}]▌#[default], }"
-WINDOW_LABEL="#{window_index}  #{?automatic-rename,./,}#{window_name}"
+PANE_NAME_GAP=" "
+PANE_NAME="${PANE_NAME_GAP}#{b:pane_current_path}"
 SHELL_ICON=$'\xef\x92\x89'
-COMMAND_ICONS=("nvim:"$'\xee\x98\xab' "zsh:$SHELL_ICON" "bash:$SHELL_ICON" "git:"$'\xee\x9c\x82' "node:"$'\xee\x9c\x98')
+COMMAND_ICONS=("nvim:"$'\xee\x98\xab' "git:"$'\xee\x9c\x82' "node:"$'\xee\x9c\x98')
 
 command_icon_format() {
-  local format='#{pane_current_command}' entry
+  local format="$SHELL_ICON" entry
   for entry in "${COMMAND_ICONS[@]}"; do
     format="#{?#{==:#{pane_current_command},${entry%%:*}},${entry#*:},$format}"
   done
   printf '%s' "$format"
 }
 
-PANE_LABEL="#{?#{m/r:^[0-9]+[.][0-9]+[.][0-9]+\$,#{pane_current_command}},#{@catppuccin_ai_icon},$(command_icon_format)}"
-PANE_SUFFIX="#{?#{||:#{e|>:#{window_panes},1},#{!=:#{pane_current_command},zsh}},  #[fg=#{@thm_overlay_1}]${PANE_LABEL}#[default],}"
-IDLE_FLAG="#[fg=#{@thm_peach}] ${ICON_IDLE}"
+IS_AGENT_PANE="#{m/r:^[0-9]+[.][0-9]+[.][0-9]+\$,#{pane_current_command}}"
+ICON_GAP=" "
+PANE_LABEL="#{?${IS_AGENT_PANE},#{@catppuccin_ai_icon},$(command_icon_format)${ICON_GAP}#{pane_current_command}}"
+SESSION_NAME="#{?${IS_AGENT_PANE},#{pane_title},}"
+DETAIL_STYLE="#[fg=#{@thm_overlay_1}]"
+IDLE_FLAG="${DETAIL_STYLE}#{@catppuccin_ai_icon}"
 ROW_FORMAT=$(
   IFS=$FIELD_SEPARATOR
-  fields=("#{pane_id}" "#{pane_tty}" "#{E:@agent_pane_flag}" "$IDLE_FLAG" "$ACTIVE_MARKER" "#{window_id}" "$WINDOW_LABEL" "$PANE_SUFFIX")
+  fields=("#{pane_id}" "#{pane_tty}" "#{E:@agent_pane_flag}" "$IDLE_FLAG" "#{window_id}" "#{window_index}" "$PANE_NAME" "$PANE_LABEL" "$SESSION_NAME" "$DETAIL_STYLE" "#{window_panes}")
   printf '%s' "${fields[*]}"
 )
 STYLE_TO_ANSI="$HOME/.bin/tmux-style-to-ansi"
@@ -39,13 +41,27 @@ SIDEBAR_GUTTER_WIDTH=2
 
 list_panes() {
   tmux list-panes -a -F "$ROW_FORMAT" |
-    awk -F "$FIELD_SEPARATOR" -v OFS="$FIELD_SEPARATOR" -v agent_ttys="$("$AGENT_TTYS" | tr '\n' ' ')" '
+    awk -F "$FIELD_SEPARATOR" -v OFS="$FIELD_SEPARATOR" -v agent_ttys="$("$AGENT_TTYS" | tr '\n' ' ')" -v detail_offset="${#PANE_NAME_GAP}" -v icon_gap="$ICON_GAP" '
       BEGIN { split(agent_ttys, ttys, " "); for (i in ttys) running_tty[ttys[i]] = 1 }
       {
         flag = $3 != "" ? $3 : (($2 in running_tty) ? $4 : "")
-        window_label = $6 == previous_window ? sprintf("%*s", length($7), "") : $7
-        previous_window = $6
-        print $1, $5 (flag != "" ? flag "#[default]" : "  ") " " window_label $8
+        sub(/\] +/, "]", flag)
+        sub(/ +$/, "", flag)
+        pane_number = $5 == previous_window ? pane_number + 1 : 1
+        previous_window = $5
+        branch = pane_number == $11 ? "└" : "├"
+        window_index = pane_number == 1 ? $6 : sprintf("%*s", length($6) - 1, "") $10 branch "#[default]"
+        row = $1 OFS window_index $7
+        pane_label = $8
+        gsub(/^ +| +$/, "", pane_label)
+        if (flag != "") pane_label = flag "#[default]" $10
+        session_name = $9
+        sub(/^[^A-Za-z0-9]+ /, "", session_name)
+        detail = pane_label (pane_label != "" && session_name != "" ? icon_gap : "") session_name
+        if (detail != "") {
+          row = row "\n" sprintf("%*s", length($6) + detail_offset, "") $10 detail "#[default]"
+        }
+        printf "%s%c", row, 0
       }
     ' |
     "$STYLE_TO_ANSI"
@@ -83,7 +99,7 @@ reload_every_second() {
 
 pick() {
   list_panes |
-    fzf --listen-unsafe="$fzf_socket" --bind "$APPLY_QUEUED_CURSOR_MOVE" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
+    fzf --listen-unsafe="$fzf_socket" --bind "$APPLY_QUEUED_CURSOR_MOVE" --track --ansi --read0 --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
       --preview 'tmux capture-pane -ep -t {1}' --preview-window 'right,60%,follow' |
     cut -f1
 }
@@ -165,8 +181,8 @@ sidebar_colors() {
 
 show_sidebar() {
   list_panes |
-    fzf --listen-unsafe="$fzf_socket" --bind "$APPLY_QUEUED_CURSOR_MOVE" --track --ansi --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
-      --no-input --info hidden --no-scrollbar --highlight-line --ellipsis '…' --pointer ' ' --color "$(sidebar_colors)" \
+    fzf --listen-unsafe="$fzf_socket" --bind "$APPLY_QUEUED_CURSOR_MOVE" --track --ansi --read0 --delimiter "$FIELD_SEPARATOR" --with-nth 2 --no-sort --reverse \
+      --no-input --info hidden --no-scrollbar --highlight-line --ellipsis '…' --pointer '' --marker '' --color "$(sidebar_colors)" \
       --header "$(render_section_heading WINDOWS)" --header-border none \
       --footer-border none --bind "start,every($FOOTER_REFRESH_SECONDS):bg-transform-footer:$0 --footer" \
       --bind "enter:execute-silent($0 --focus {1}; open -g $RETURN_TO_TMUX_URL)" \
